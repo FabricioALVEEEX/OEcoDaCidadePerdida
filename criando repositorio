@@ -1,0 +1,574 @@
+using System;
+using System.Collections.Generic;
+using System.Media;
+using System.Text;
+
+namespace EcoCidadePerdida
+{
+    class Program
+    {
+        static void Main()
+        {
+            var game = new GameManager();
+            game.Start();
+        }
+    }
+
+    public static class AudioSystem
+    {
+        static SoundPlayer bgmPlayer;
+
+        public static void PlayBackground(string file)
+        {
+            try
+            {
+                if (bgmPlayer != null)
+                    bgmPlayer.Stop();
+
+                bgmPlayer = new SoundPlayer(file);
+                bgmPlayer.PlayLooping();
+            }
+            catch
+            {
+                Console.WriteLine("[Falha ao reproduzir música de fundo: " + file + "]");
+            }
+        }
+
+        public static void StopBackground()
+        {
+            try
+            {
+                if (bgmPlayer != null)
+                    bgmPlayer.Stop();
+            }
+            catch { }
+        }
+
+        public static void PlayEffect(string file)
+        {
+            try
+            {
+                var sound = new SoundPlayer(file);
+                sound.Play();
+            }
+            catch
+            {
+                Console.WriteLine("[Falha ao reproduzir efeito: " + file + "]");
+            }
+        }
+    }
+
+    public class GameManager
+    {
+        public Player Player { get; private set; }
+        public Difficulty Difficulty { get; private set; }
+        StoryManager Story { get; } = new StoryManager();
+
+        public void Start()
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            Console.Clear();
+
+            AudioSystem.PlayBackground("bgm_exploracao.wav");
+
+            Story.ShowIntro();
+            ChooseDifficulty();
+            CreatePlayer();
+
+            Areas.DesertoEscaldante(Player, Difficulty);
+            Areas.TemploSombras(Player, Difficulty);
+            Areas.SalaoDoCoracao(Player, Story);
+
+            AudioSystem.StopBackground();
+            Console.WriteLine("\nObrigado por jogar! Pressione qualquer tecla para sair.");
+            Console.ReadKey();
+        }
+
+        void ChooseDifficulty()
+        {
+            Console.WriteLine("\nEscolha a dificuldade:");
+            Console.WriteLine("1 - Fácil");
+            Console.WriteLine("2 - Médio");
+            Console.WriteLine("3 - Difícil");
+
+            int opcao = ReadIntInRange(1, 3);
+            Difficulty = new Difficulty(opcao);
+        }
+
+        void CreatePlayer()
+        {
+            Console.Write("\nNome do explorador: ");
+            string nome = Console.ReadLine();
+            if (string.IsNullOrWhiteSpace(nome))
+                nome = "Raven";
+
+            Player = new Player(nome.Trim());
+            Console.WriteLine($"\nBem-vindo, {Player.Name}!");
+        }
+
+        int ReadIntInRange(int min, int max)
+        {
+            while (true)
+            {
+                Console.Write("> ");
+                string input = Console.ReadLine();
+
+                if (int.TryParse(input, out int value) && value >= min && value <= max)
+                    return value;
+
+                Console.WriteLine($"Digite um número entre {min} e {max}.");
+            }
+        }
+    }
+
+    public abstract class Character
+    {
+        public string Name { get; protected set; }
+        public int MaxLife { get; protected set; }
+        public int Life { get; protected set; }
+        public int Attack { get; set; }
+        public int Defense { get; set; }
+
+        public bool IsAlive => Life > 0;
+
+        public virtual void TakeDamage(int dmg)
+        {
+            int damageTaken = Math.Max(1, dmg - Defense);
+            Life -= damageTaken;
+            if (Life < 0) Life = 0;
+            Console.WriteLine($"{Name} recebeu {damageTaken} de dano! Vida restante: {Life}");
+        }
+    }
+
+    public class Player : Character
+    {
+        public int Energy { get; set; }
+        public int MaxEnergy { get; set; }
+        public int Gold { get; set; }
+        public List<Skill> Skills { get; set; }
+        public Weapon Weapon { get; set; }
+
+        public Player(string name)
+        {
+            Name = name;
+            MaxLife = 100;
+            Life = 100;
+            Attack = 8;
+            Defense = 3;
+
+            MaxEnergy = 50;
+            Energy = 50;
+            Gold = 10;
+
+            Weapon = new Weapon("Chicote Ancestral", 5);
+
+            Skills = new List<Skill>()
+            {
+                new Skill("Determinação do Explorador", 10, 8),
+                new Skill("Golpe Ágil", 16, 12)
+            };
+        }
+
+        public void UpgradeSkill()
+        {
+            Console.WriteLine("\nEscolha uma habilidade para melhorar:");
+            for (int i = 0; i < Skills.Count; i++)
+                Console.WriteLine($"{i + 1} - {Skills[i].Name} (Poder {Skills[i].Power}, Custo {Skills[i].EnergyCost})");
+
+            int op = ReadIntInRange(1, Skills.Count);
+            Skills[op - 1].LevelUp();
+        }
+
+        public bool UseSkill(int index, Enemy target)
+        {
+            if (index < 0 || index >= Skills.Count)
+                return false;
+
+            Skill skill = Skills[index];
+
+            if (Energy < skill.EnergyCost)
+            {
+                AudioSystem.PlayEffect("fx_error.wav");
+                Console.WriteLine("Energia insuficiente para usar essa habilidade!");
+                return false;
+            }
+
+            AudioSystem.PlayEffect("fx_skill.wav");
+            Console.WriteLine($"\n{Name} usa {skill.Name}!");
+            target.TakeDamage(Attack + skill.Power + Weapon.Damage);
+            Energy -= skill.EnergyCost;
+            return true;
+        }
+
+        public void RestoreEnergy(int amount)
+        {
+            Energy += amount;
+            if (Energy > MaxEnergy) Energy = MaxEnergy;
+            if (amount > 0)
+                Console.WriteLine($"Energia restaurada em {amount}. Energia atual: {Energy}");
+        }
+
+        int ReadIntInRange(int min, int max)
+        {
+            while (true)
+            {
+                Console.Write("> ");
+                string input = Console.ReadLine();
+
+                if (int.TryParse(input, out int value) && value >= min && value <= max)
+                    return value;
+
+                Console.WriteLine($"Digite um número entre {min} e {max}.");
+            }
+        }
+    }
+
+    public class Enemy : Character
+    {
+        public Enemy(string name, int life, int atk, int def)
+        {
+            Name = name;
+            MaxLife = life;
+            Life = life;
+            Attack = atk;
+            Defense = def;
+        }
+    }
+
+    public class Skill
+    {
+        public string Name { get; private set; }
+        public int Power { get; private set; }
+        public int Level { get; private set; }
+        public int EnergyCost { get; private set; }
+
+        public Skill(string name, int power, int energyCost)
+        {
+            Name = name;
+            Power = power;
+            EnergyCost = energyCost;
+            Level = 1;
+        }
+
+        public void LevelUp()
+        {
+            Level++;
+            Power += 4;
+            if (EnergyCost > 4)
+                EnergyCost -= 1;
+
+            Console.WriteLine($"{Name} agora é nível {Level}! Poder: {Power}, Custo de energia: {EnergyCost}");
+        }
+    }
+
+    public class Weapon
+    {
+        public string Name { get; set; }
+        public int Damage { get; set; }
+
+        public Weapon(string name, int dmg)
+        {
+            Name = name;
+            Damage = dmg;
+        }
+    }
+
+    public class Difficulty
+    {
+        public int Modifier { get; private set; }
+        public string Name { get; private set; }
+
+        public Difficulty(int lvl)
+        {
+            switch (lvl)
+            {
+                case 1:
+                    Modifier = 0;
+                    Name = "Fácil";
+                    break;
+                case 2:
+                    Modifier = 3;
+                    Name = "Médio";
+                    break;
+                case 3:
+                    Modifier = 6;
+                    Name = "Difícil";
+                    break;
+                default:
+                    Modifier = 0;
+                    Name = "Fácil";
+                    break;
+            }
+
+            Console.WriteLine($"\nDificuldade selecionada: {Name}");
+        }
+    }
+
+    public class BattleSystem
+    {
+        readonly Player player;
+        readonly Enemy enemy;
+
+        public BattleSystem(Player p, Enemy e)
+        {
+            player = p;
+            enemy = e;
+        }
+
+        public bool Start()
+        {
+            Console.WriteLine($"\n--- BATALHA CONTRA {enemy.Name} ---");
+
+            while (player.IsAlive && enemy.IsAlive)
+            {
+                Console.WriteLine($"\n{player.Name} | Vida: {player.Life}/{player.MaxLife} | Energia: {player.Energy}/{player.MaxEnergy} | Ouro: {player.Gold}");
+                Console.WriteLine($"{enemy.Name} | Vida: {enemy.Life}/{enemy.MaxLife}");
+                Console.WriteLine("\n1 - Ataque básico");
+                Console.WriteLine("2 - Usar habilidade");
+                Console.WriteLine("3 - Defender");
+                Console.WriteLine("4 - Fugir");
+
+                int op = ReadIntInRange(1, 4);
+                Console.Clear();
+                Console.WriteLine($"\n{player.Name} vs {enemy.Name}");
+
+                bool playerActed = false;
+
+                if (op == 1)
+                {
+                    AudioSystem.PlayEffect("fx_hit.wav");
+                    Console.WriteLine($"\n{player.Name} ataca com {player.Weapon.Name}!");
+                    enemy.TakeDamage(player.Attack + player.Weapon.Damage);
+                    playerActed = true;
+                }
+                else if (op == 2)
+                {
+                    if (player.Skills.Count == 0)
+                    {
+                        Console.WriteLine("Você não possui habilidades.");
+                    }
+                    else
+                    {
+                        Console.WriteLine("Escolha a habilidade:");
+                        for (int i = 0; i < player.Skills.Count; i++)
+                        {
+                            var s = player.Skills[i];
+                            Console.WriteLine($"{i + 1} - {s.Name} (Poder {s.Power}, Custo {s.EnergyCost})");
+                        }
+
+                        int sIndex = ReadIntInRange(1, player.Skills.Count) - 1;
+                        playerActed = player.UseSkill(sIndex, enemy);
+                    }
+                }
+                else if (op == 3)
+                {
+                    Console.WriteLine($"{player.Name} assume postura defensiva e ganha 2 de defesa neste turno.");
+                    player.Defense += 2;
+                    playerActed = true;
+                }
+                else if (op == 4)
+                {
+                    Console.WriteLine("Você fugiu da batalha!");
+                    AudioSystem.PlayEffect("fx_defeat.wav");
+                    return false;
+                }
+
+                if (enemy.IsAlive && playerActed)
+                {
+                    EnemyTurn();
+                }
+
+                if (op == 3)
+                {
+                    player.Defense -= 2;
+                    if (player.Defense < 0) player.Defense = 0;
+                }
+            }
+
+            if (!player.IsAlive)
+            {
+                AudioSystem.PlayEffect("fx_defeat.wav");
+                Console.WriteLine($"\n{player.Name} foi derrotado...");
+                return false;
+            }
+
+            AudioSystem.PlayEffect("fx_victory.wav");
+            Console.WriteLine($"\nVocê derrotou {enemy.Name}!");
+            player.RestoreEnergy(8);
+            return true;
+        }
+
+        void EnemyTurn()
+        {
+            AudioSystem.PlayEffect("fx_hurt.wav");
+            Console.WriteLine($"\n{enemy.Name} prepara um ataque...");
+            player.TakeDamage(enemy.Attack);
+        }
+
+        int ReadIntInRange(int min, int max)
+        {
+            while (true)
+            {
+                Console.Write("> ");
+                string input = Console.ReadLine();
+
+                if (int.TryParse(input, out int value) && value >= min && value <= max)
+                    return value;
+
+                Console.WriteLine($"Digite um número entre {min} e {max}.");
+            }
+        }
+    }
+
+    public class StoryManager
+    {
+        public void ShowIntro()
+        {
+            Console.WriteLine(@"
+O ECO DA CIDADE PERDIDA
+
+Inspirado em aventuras ao estilo Indiana Jones, você é um explorador
+contratado para encontrar Avaris — uma cidade que desapareceu há 200 anos
+levando consigo tesouros inimagináveis e uma maldição ancestral.
+");
+        }
+
+        public void ShowFinalChoices()
+        {
+            Console.WriteLine(@"
+ESCOLHA FINAL:
+1 - Levar o tesouro e fugir
+2 - Libertar a cidade da maldição
+3 - Tornar-se imortal (final sombrio)
+");
+        }
+
+        public void FinalChoice(int choice, Player p)
+        {
+            Console.Clear();
+            Console.WriteLine("FINAL");
+
+            switch (choice)
+            {
+                case 1:
+                    AudioSystem.PlayEffect("fx_final_tesouro.wav");
+                    Console.WriteLine(@"
+Você foge com o tesouro, deixando Avaris para trás.
+Mas, à noite, quando tudo silencia, você ainda escuta
+os sussurros da cidade perdida chamando seu nome.");
+                    break;
+
+                case 2:
+                    AudioSystem.PlayEffect("fx_final_luz.wav");
+                    Console.WriteLine(@"
+Você destrói o coração da maldição e Avaris finalmente repousa em paz.
+Seu nome ecoa pela história como o explorador que salvou uma cidade esquecida.");
+                    break;
+
+                case 3:
+                    AudioSystem.PlayEffect("fx_final_sombrio.wav");
+                    Console.WriteLine($@"
+{p.Name} aceita o pacto sombrio. Avaris se curva diante de seu novo guardião imortal.
+Você governa a cidade pela eternidade, mas nunca mais vê a luz do mundo exterior.");
+                    break;
+
+                default:
+                    Console.WriteLine("O destino de Avaris permanece incerto...");
+                    break;
+            }
+        }
+    }
+
+    public static class Areas
+    {
+        public static void DesertoEscaldante(Player p, Difficulty d)
+        {
+            AudioSystem.PlayEffect("fx_area_deserto.wav");
+            Console.Clear();
+            Console.WriteLine("\n=== DESERTO ESCALDANTE ===");
+            Console.WriteLine(@"
+O sol castiga sem piedade. A areia queima sob seus pés e o vento traz
+sussurros antigos. Cada passo parece mais pesado que o anterior.
+");
+
+            Console.WriteLine("O calor extremo te desgasta. Você perde 5 de energia.");
+            p.Energy -= 5;
+            if (p.Energy < 0) p.Energy = 0;
+
+            var e = new Enemy(
+                "Escorpião Gigante",
+                life: 20 + d.Modifier * 3,
+                atk: 5 + d.Modifier,
+                def: 1 + d.Modifier / 2
+            );
+
+            new BattleSystem(p, e).Start();
+
+            Console.WriteLine("\nVocê encontrou ouro entre as dunas! +10 ouro");
+            p.Gold += 10;
+            Console.WriteLine($"Ouro atual: {p.Gold}");
+
+            Console.WriteLine("\nPressione qualquer tecla para seguir adiante...");
+            Console.ReadKey();
+        }
+
+        public static void TemploSombras(Player p, Difficulty d)
+        {
+            AudioSystem.PlayEffect("fx_area_templo.wav");
+            Console.Clear();
+            Console.WriteLine("\n=== TEMPLO DAS SOMBRAS ===");
+            Console.WriteLine(@"
+Você entra em um templo escavado na rocha. As paredes são cobertas
+por hieróglifos que parecem se mover à luz das tochas.
+");
+
+            var g = new Enemy(
+                "Guardião Sombrio",
+                life: 45 + d.Modifier * 4,
+                atk: 10 + d.Modifier * 2,
+                def: 3 + d.Modifier
+            );
+
+            bool venceu = new BattleSystem(p, g).Start();
+
+            if (venceu)
+            {
+                Console.WriteLine("\nVocê sente seu espírito fortalecer...");
+                p.UpgradeSkill();
+            }
+
+            Console.WriteLine("\nPressione qualquer tecla para seguir ao coração de Avaris...");
+            Console.ReadKey();
+        }
+
+        public static void SalaoDoCoracao(Player p, StoryManager s)
+        {
+            AudioSystem.PlayEffect("fx_area_final.wav");
+            Console.Clear();
+            Console.WriteLine("\n=== SALÃO DO CORAÇÃO DE AVARIS ===");
+            Console.WriteLine(@"
+Você chega ao centro da cidade perdida. Um cristal pulsante flutua
+sobre um altar antigo, envolvendo tudo em uma luz dourada e sombria.
+");
+
+            s.ShowFinalChoices();
+
+            int c = ReadIntInRange(1, 3);
+            s.FinalChoice(c, p);
+        }
+
+        static int ReadIntInRange(int min, int max)
+        {
+            while (true)
+            {
+                Console.Write("> ");
+                string input = Console.ReadLine();
+
+                if (int.TryParse(input, out int value) && value >= min && value <= max)
+                    return value;
+
+                Console.WriteLine($"Digite um número entre {min} e {max}.");
+            }
+        }
+    }
+}
